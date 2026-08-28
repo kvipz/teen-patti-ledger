@@ -1,0 +1,14 @@
+{
+  "name": "Teen Patti Ledger",
+  "short_name": "Teen Patti",
+  "description": "Token and money manager for a Teen Patti night.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e1512",
+  "theme_color": "#0e1512",
+  "icons": [
+    { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

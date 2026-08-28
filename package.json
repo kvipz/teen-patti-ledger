@@ -1,0 +1,16 @@
+{
+  "name": "teen-patti-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mobile-first token and money manager for a Teen Patti night.",
+  "license": "MIT",
+  "scripts": {
+    "start": "npx --yes http-server . -p 8080 -c-1 -o",
+    "test": "node test/ledger.test.js",
+    "test:ui": "node test/ui-smoke.mjs",
+    "test:all": "npm test && npm run test:ui"
+  },
+  "devDependencies": {
+    "playwright": "^1.56.1"
+  }
+}
