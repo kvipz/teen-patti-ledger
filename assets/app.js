@@ -246,7 +246,7 @@
         '<div class="stat"><div class="k">Loans</div><div class="v">' + S.events.filter(function (e) { return e.type === 'loan'; }).length + '</div></div>' +
       '</div>' +
 
-      cards +
+      '<div class="pgrid">' + cards + '</div>' +
 
       '<button class="btn ghost block" data-act="add-player-mid" style="margin-top:4px">+ Add a player</button>' +
 

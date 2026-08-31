@@ -1,6 +1,7 @@
 # Teen Patti Ledger
 
-A mobile-first web app for running the money side of a Teen Patti night: who
+A mobile-, tablet- and desktop-friendly web app for running the money side of
+a Teen Patti night: who
 bought in, who topped up from the bank, who borrowed from whom, and — when the
 last hand is done — exactly who pays whom and how much.
 
@@ -119,7 +120,7 @@ testable on its own; `assets/app.js` is the screens and the state.
 index.html              markup shell
 assets/ledger.js        the money model — pure functions, no DOM
 assets/app.js           screens, sheets, state, persistence
-assets/styles.css       mobile-first dark theme
+assets/styles.css       responsive dark theme
 test/ledger.test.js     unit tests
 test/ui-smoke.mjs       end-to-end browser test
 ```
