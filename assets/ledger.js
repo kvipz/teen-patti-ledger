@@ -27,11 +27,18 @@
 }(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  /* Per player: coins taken from the bank, borrowed, lent, and who owes whom. */
+  /* Per player: coins taken from the bank, borrowed, lent, and a single
+   * running net with each other player (positive = they owe you, negative
+   * = you owe them, absent or zero = settled up).
+   *
+   * A "return" is not a separate primitive — paying someone back is just a
+   * loan running the other way, so it lands in the same net[] tally and
+   * cancels down against whatever debt already existed between that pair
+   * instead of piling up as a second, opposite-facing debt to track. */
   function tally(state) {
     var t = {};
     state.players.forEach(function (p) {
-      t[p.id] = { bank: 0, borrowed: 0, lent: 0, owes: {}, owed: {} };
+      t[p.id] = { bank: 0, borrowed: 0, lent: 0, net: {} };
     });
     state.events.forEach(function (e) {
       if (e.type === 'bank') {
@@ -39,11 +46,11 @@
       } else if (e.type === 'loan') {
         if (t[e.fromId]) {
           t[e.fromId].lent += e.coins;
-          t[e.fromId].owed[e.toId] = (t[e.fromId].owed[e.toId] || 0) + e.coins;
+          t[e.fromId].net[e.toId] = (t[e.fromId].net[e.toId] || 0) + e.coins;
         }
         if (t[e.toId]) {
           t[e.toId].borrowed += e.coins;
-          t[e.toId].owes[e.fromId] = (t[e.toId].owes[e.fromId] || 0) + e.coins;
+          t[e.toId].net[e.fromId] = (t[e.toId].net[e.fromId] || 0) - e.coins;
         }
       }
     });
@@ -80,8 +87,6 @@
         bank: x.bank,
         borrowed: x.borrowed,
         lent: x.lent,
-        owes: x.owes,
-        owed: x.owed,
         held: x.held,
         final: final,
         netCoins: netCoins,

@@ -162,6 +162,94 @@ try {
     assert.strictEqual((await page.locator('.stat .v').allTextContents())[0], '30', 'back to just the buy-ins');
   });
 
+  await step('a repayment nets against the original loan instead of stacking a second tag', async () => {
+    // Fresh game from the previous step: Asha, Bilal, Chetan at 10 coins each, ₹20/coin.
+    await card('Chetan').getByText('Borrow player').click();
+    await page.click('[data-act="pick-lender"]:has-text("Asha")');
+    await page.fill('#amt', '10');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('.scrim', { state: 'detached' });
+
+    assert.ok((await card('Asha').textContent()).includes('Chetan owes ₹200'));
+    assert.ok((await card('Chetan').textContent()).includes('Owes Asha ₹200'));
+
+    // Chetan pays back 4 of the 10 — the tag should shrink to the new net,
+    // not sit alongside a second "owes" tag running the other way.
+    await card('Chetan').locator('[data-act="player-menu"]').click();
+    await page.click('.opt:has-text("Return coins to a player")');
+    await page.waitForSelector('#amt');
+    assert.strictEqual(await page.inputValue('#amt'), '10', 'defaults to the full amount owed');
+    await page.fill('#amt', '4');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('.scrim', { state: 'detached' });
+
+    const asha1 = await card('Asha').textContent();
+    const chetan1 = await card('Chetan').textContent();
+    assert.ok(asha1.includes('Chetan owes ₹120'), asha1);
+    assert.ok(!asha1.includes('Chetan owes ₹200'), 'the old amount should not linger: ' + asha1);
+    assert.ok(chetan1.includes('Owes Asha ₹120'), chetan1);
+
+    // Pay back the remaining 6 — the pair should settle to no tag at all.
+    await card('Chetan').locator('[data-act="player-menu"]').click();
+    await page.click('.opt:has-text("Return coins to a player")');
+    await page.waitForSelector('#amt');
+    assert.strictEqual(await page.inputValue('#amt'), '6', 'defaults to what is left owing');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('.scrim', { state: 'detached' });
+
+    const asha2 = await card('Asha').textContent();
+    const chetan2 = await card('Chetan').textContent();
+    assert.ok(!asha2.includes('Chetan owes'), 'fully repaid: ' + asha2);
+    assert.ok(!chetan2.includes('Owes Asha'), 'fully repaid: ' + chetan2);
+  });
+
+  await step('counts one player\'s chips mid-game without touching the others', async () => {
+    await card('Bilal').locator('[data-act="player-menu"]').click();
+    await page.click('.opt:has-text("Count their chips now")');
+    await page.waitForSelector('#cnt');
+    assert.strictEqual(await page.inputValue('#cnt'), '10', 'pre-fills from the log');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('.scrim', { state: 'detached' });
+
+    assert.ok((await card('Bilal').textContent()).includes('Counted 10 coins'));
+    assert.ok(!(await card('Asha').textContent()).includes('Counted'), 'only Bilal was counted');
+    assert.ok(!(await card('Chetan').textContent()).includes('Counted'), 'only Bilal was counted');
+  });
+
+  await step('a stale count clears itself once that player transacts again', async () => {
+    await card('Bilal').getByText('Borrow bank').click();
+    await page.fill('#amt', '5');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('.scrim', { state: 'detached' });
+
+    assert.ok(!(await card('Bilal').textContent()).includes('Counted'),
+      'borrowing after the checkpoint should invalidate it');
+  });
+
+  await step('Close Game keeps a live count and only recomputes everyone else', async () => {
+    // Asha says she can only count 9 right now, though the log says 10 —
+    // a deliberate mismatch, which should also flag itself on her card.
+    await card('Asha').locator('[data-act="player-menu"]').click();
+    await page.click('.opt:has-text("Count their chips now")');
+    await page.waitForSelector('#cnt');
+    await page.fill('#cnt', '9');
+    await page.click('button[type="submit"]');
+    await page.waitForSelector('.scrim', { state: 'detached' });
+    assert.ok((await card('Asha').textContent()).includes('Counted 9 · log says 10'));
+
+    await page.click('[data-act="close-game"]');
+    await page.waitForSelector('.count');
+
+    const row = name => page.locator('.count').filter({ has: page.getByText(name, { exact: true }) });
+    assert.ok((await row('Asha').textContent()).includes('counted mid-game'));
+    const ashaInput = row('Asha').locator('[data-act="count-set"]');
+    assert.strictEqual(await ashaInput.inputValue(), '9', 'keeps the value she entered, not the log figure');
+
+    assert.ok((await row('Bilal').textContent()).includes('was handed 15 coins'),
+      'his earlier checkpoint was invalidated by the bank borrow, so this is freshly computed');
+    assert.ok((await row('Chetan').textContent()).includes('was handed 10 coins'));
+  });
+
   await step('logged no console or page errors', () => {
     assert.deepStrictEqual(errors, []);
   });

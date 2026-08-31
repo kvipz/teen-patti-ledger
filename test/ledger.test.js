@@ -117,16 +117,50 @@ test('a miscount shows up as a non-zero total rather than being hidden', () => {
   assert.strictEqual(L.countedTotal(s) - L.totalIssued(s), 3);
 });
 
-test('who-owes-whom is tracked per pair of players', () => {
+test('who-owes-whom is tracked as one net per pair of players', () => {
   const s = game({ names: ['Asha', 'Bilal', 'Chetan'] })
     .loan('Bilal', 'Asha', 10)
     .loan('Bilal', 'Asha', 5)
     .loan('Chetan', 'Asha', 20);
   const t = L.tally(s);
-  assert.strictEqual(t[s.id('Asha')].owes[s.id('Bilal')], 15);
-  assert.strictEqual(t[s.id('Asha')].owes[s.id('Chetan')], 20);
-  assert.strictEqual(t[s.id('Bilal')].owed[s.id('Asha')], 15);
+  // Positive net[x] = x owes you; negative = you owe x.
+  assert.strictEqual(t[s.id('Asha')].net[s.id('Bilal')], -15, 'Asha owes Bilal 15 across two loans');
+  assert.strictEqual(t[s.id('Asha')].net[s.id('Chetan')], -20);
+  assert.strictEqual(t[s.id('Bilal')].net[s.id('Asha')], 15, 'the same debt, seen from Bilal\'s side');
   assert.strictEqual(t[s.id('Asha')].held, 45);
+});
+
+test('borrowing back from someone you already lent to nets against that debt, not on top of it', () => {
+  // Asha lends Bilal 10, then later borrows 4 back from him.
+  const s = game({ names: ['Asha', 'Bilal'] })
+    .loan('Asha', 'Bilal', 10)
+    .loan('Bilal', 'Asha', 4);
+  const t = L.tally(s);
+  assert.strictEqual(t[s.id('Bilal')].net[s.id('Asha')], -6, 'Bilal still owes Asha 6, not two separate debts');
+  assert.strictEqual(t[s.id('Asha')].net[s.id('Bilal')], 6);
+});
+
+test('a full repayment settles a pair to exactly zero', () => {
+  // Asha lends Bilal 10; Bilal pays all 10 back (a "return" is just a loan the other way).
+  const s = game({ names: ['Asha', 'Bilal'] })
+    .loan('Asha', 'Bilal', 10)
+    .loan('Bilal', 'Asha', 10)
+    .count({ Asha: 10, Bilal: 10 });
+  const t = L.tally(s);
+  assert.strictEqual(t[s.id('Asha')].net[s.id('Bilal')], 0, 'nothing left owing either way');
+  assert.strictEqual(t[s.id('Bilal')].net[s.id('Asha')], 0);
+  assert.strictEqual(netOf(L.results(s), 'Asha'), 0);
+  assert.strictEqual(netOf(L.results(s), 'Bilal'), 0);
+});
+
+test('overpaying a debt flips who owes whom', () => {
+  // Asha lends Bilal 10; Bilal pays back 15 — now Asha owes Bilal the extra 5.
+  const s = game({ names: ['Asha', 'Bilal'] })
+    .loan('Asha', 'Bilal', 10)
+    .loan('Bilal', 'Asha', 15);
+  const t = L.tally(s);
+  assert.strictEqual(t[s.id('Asha')].net[s.id('Bilal')], -5);
+  assert.strictEqual(t[s.id('Bilal')].net[s.id('Asha')], 5);
 });
 
 console.log('\nsettlement');

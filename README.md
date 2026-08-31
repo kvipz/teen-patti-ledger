@@ -27,15 +27,31 @@ Add players by name, hit **Start game**, and everyone is dealt in at once.
 
 ### During the game
 
-Each player's card shows how many coins they have been handed and what they owe
-the bank so far, with three actions:
+Each player's card shows how many coins they have been handed and, as a single
+netted tag per person, what they currently owe or are owed — two actions handle
+most of the game, the rest live under **⋯**:
 
 - **Borrow bank** — a top-up. Adds coins to their stack and to their bill. Any
   amount; the default is pre-filled and the presets are one tap.
 - **Borrow player** — pick a lender and an amount. Chips move across the table
   now, the debt is remembered for the settlement, and both cards show it.
-- **⋯** — rename, return unused coins to the bank, or remove a player who has
-  no money in play.
+- **⋯** — rename; **return coins to the bank** or **to a player** (paying
+  someone back — or handing back an unused top-up); **count their chips now**,
+  a spot check for one player without having to count everyone; or remove a
+  player who has no money in play.
+
+A repayment isn't tracked as a separate kind of debt — it's a loan running the
+other way, so it nets straight against whatever that pair already owed each
+other. Borrow 10 from someone, pay back 4, and the tag reads "owes ₹120" (at
+₹20 a coin), not two tags fighting each other; pay back the rest and the tag
+disappears — that pair is settled.
+
+**Count their chips now** is for the moment mid-game when you happen to know
+exactly what's in front of one player and want it on record, without stopping
+to count the whole table. It shows up as a gold "Counted" tag — coral instead
+if it disagrees with what the transaction log says — and clears itself
+automatically the moment that player borrows or lends anything again, so a
+stale headcount never gets mistaken for a current one.
 
 Players can be added mid-game (they buy in on the spot), the token value can be
 changed at any time, and **History** lists every entry with a delete button, so
@@ -43,9 +59,10 @@ a mistake is one tap to undo.
 
 ### Closing the game
 
-**Close game** asks for the chips in front of each player. It pre-fills what each
-was handed and checks the total against what the bank issued — if the count is
-off, it says so and by how much, so you recount before the arguments start.
+**Close game** asks for the chips in front of each player. Anyone counted mid-game
+keeps that number; everyone else is pre-filled from the transaction log and
+checked against what the bank issued — if the total is off, it says so and by
+how much, so you recount before the arguments start.
 
 Then **Settle up** gives you two things: what each player is up or down after
 the buy-in, the top-ups and the loans are all adjusted for, and the shortest
@@ -107,9 +124,10 @@ npm run test:all
 ```
 
 `test/ledger.test.js` covers the money model — buy-ins, top-ups, returns, player
-loans, mixed token values, miscounts, and that the settlement actually squares
-everyone off. `test/ui-smoke.mjs` plays a full four-handed game through the real
-interface and checks the numbers that come out the other end.
+loans and repayments netting against each other, mixed token values, miscounts,
+and that the settlement actually squares everyone off. `test/ui-smoke.mjs` plays
+full games through the real interface, including a mid-game repayment and a
+per-player chip count, and checks the numbers that come out the other end.
 
 The maths lives in `assets/ledger.js` with no DOM in it, which is what makes it
 testable on its own; `assets/app.js` is the screens and the state.

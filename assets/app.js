@@ -17,7 +17,8 @@
       borrowStep: 10,   // default size of a top-up borrow
       players: [],      // { id, name }
       events: [],       // see addEvent()
-      finalCoins: {},   // playerId -> chips counted at the end
+      finalCoins: {},   // playerId -> counted chips (mid-game checkpoint or final)
+      preCounted: [],   // playerIds already counted before Close Game was pressed
       status: 'setup',  // setup | playing | closing | closed
       startedAt: null,
       closedAt: null
@@ -101,6 +102,9 @@
    * Event shapes:
    *   { id, at, type: 'bank', playerId, coins, note }   coins < 0 = returned to bank
    *   { id, at, type: 'loan', fromId, toId, coins }     fromId hands chips to toId
+   *                                                      (a return/repayment is the
+   *                                                      same event with the debtor
+   *                                                      as fromId — see ledger.js)
    */
   var L = window.TPLedger;
 
@@ -108,7 +112,17 @@
     ev.id = uid();
     ev.at = Date.now();
     S.events.push(ev);
+    // Any transaction changes that player's coin count, so a mid-game
+    // headcount taken before it is now stale — clear it rather than let
+    // Close Game silently reuse a number that's no longer true.
+    invalidateCount(ev.playerId);
+    invalidateCount(ev.fromId);
+    invalidateCount(ev.toId);
     save();
+  }
+
+  function invalidateCount(id) {
+    if (id !== undefined && S.finalCoins[id] !== undefined) delete S.finalCoins[id];
   }
 
   function tally() { return L.tally(S); }
@@ -203,16 +217,23 @@
         var extra = x.bank - S.startCoins;
         if (extra > 0) tags.push('<span class="tag">Bank top-ups: ' + coins(extra) + '</span>');
       }
-      Object.keys(x.owes).forEach(function (other) {
-        if (x.owes[other] > 0) {
-          tags.push('<span class="tag owe">Owes ' + esc(nameOf(other)) + ' ' + money(x.owes[other] * S.tokenValue) + '</span>');
+      // One tag per counterparty, netted — borrowing back from someone you
+      // lent to earlier shrinks this number rather than adding a second,
+      // opposite-facing tag next to it. A pair that's settled up shows nothing.
+      Object.keys(x.net).forEach(function (other) {
+        var amt = x.net[other];
+        if (amt > 0) {
+          tags.push('<span class="tag due">' + esc(nameOf(other)) + ' owes ' + money(amt * S.tokenValue) + '</span>');
+        } else if (amt < 0) {
+          tags.push('<span class="tag owe">Owes ' + esc(nameOf(other)) + ' ' + money(-amt * S.tokenValue) + '</span>');
         }
       });
-      Object.keys(x.owed).forEach(function (other) {
-        if (x.owed[other] > 0) {
-          tags.push('<span class="tag due">' + esc(nameOf(other)) + ' owes ' + money(x.owed[other] * S.tokenValue) + '</span>');
-        }
-      });
+      if (S.finalCoins[p.id] !== undefined) {
+        var cnt = S.finalCoins[p.id];
+        tags.push(cnt === x.held
+          ? '<span class="tag checked">Counted ' + coins(cnt) + '</span>'
+          : '<span class="tag owe">Counted ' + cnt + ' · log says ' + x.held + '</span>');
+      }
 
       return '<div class="pcard">' +
         '<div class="head">' +
@@ -264,11 +285,12 @@
 
     var rows = S.players.map(function (p) {
       var val = S.finalCoins[p.id];
+      var wasCounted = (S.preCounted || []).indexOf(p.id) !== -1;
       return '<div class="count">' +
         '<div class="avatar">' + esc(initials(p.name)) + '</div>' +
         '<div class="who">' +
           '<div class="nm">' + esc(p.name) + '</div>' +
-          '<div class="sub">was handed ' + coins(t[p.id].held) + '</div>' +
+          '<div class="sub">' + (wasCounted ? 'counted mid-game' : 'was handed ' + coins(t[p.id].held)) + '</div>' +
         '</div>' +
         '<div class="stepper">' +
           '<button data-act="count-step" data-id="' + p.id + '" data-by="-1" aria-label="One less">−</button>' +
@@ -431,6 +453,9 @@
     );
   }
 
+  // A repayment reuses this same picker/amount shape with the direction
+  // flipped — see sheetReturnToPlayer below — so `data-act="pick-lender"`
+  // and the hidden `lender` field name are shared by both sheets.
   function sheetLoan(borrowerId) {
     var t = tally();
     var others = S.players.filter(function (p) { return p.id !== borrowerId; });
@@ -448,7 +473,7 @@
             others.map(function (p, i) {
               return '<button type="button" class="opt" data-act="pick-lender" data-id="' + p.id + '" aria-pressed="' + (i === 0 ? 'true' : 'false') + '">' +
                 '<div class="avatar">' + esc(initials(p.name)) + '</div>' +
-                '<div class="nm">' + esc(p.name) + '<div class="sub">holding ' + coins(t[p.id].held) + '</div></div>' +
+                '<div class="nm">' + esc(p.name) + '<div class="sub">holding ' + coins(t[p.id].held) + netHint(t[borrowerId].net[p.id]) + '</div></div>' +
               '</button>';
             }).join('') +
           '</div>' +
@@ -463,15 +488,92 @@
     );
   }
 
+  // Suffix like " · owes you ₹50" / " · you owe them ₹50" for a picker row,
+  // from the acting player's point of view. Empty once a pair is settled.
+  function netHint(amt) {
+    amt = amt || 0;
+    if (amt > 0) return ' · owes you ' + money(amt * S.tokenValue);
+    if (amt < 0) return ' · you owe them ' + money(-amt * S.tokenValue);
+    return '';
+  }
+
+  function sheetReturnToPlayer(returnerId) {
+    var t = tally();
+    var others = S.players.filter(function (p) { return p.id !== returnerId; });
+    if (!others.length) {
+      toast('No one else at the table yet.');
+      return;
+    }
+    // Whoever the returner owes the most surfaces first — most likely who
+    // they mean to pay back — but any player can still be picked.
+    var rows = others.map(function (p) {
+      var net = t[returnerId].net[p.id] || 0;
+      return { p: p, owed: net < 0 ? -net : 0 };
+    }).sort(function (a, b) { return b.owed - a.owed; });
+    var def = rows[0].owed > 0 ? rows[0].owed : S.borrowStep;
+
+    openSheet(
+      '<h2>' + esc(nameOf(returnerId)) + ' returns coins to a player</h2>' +
+      '<p class="lead">Chips move back across the table now; this settles what ' + esc(nameOf(returnerId)) + ' owes them.</p>' +
+      '<form data-sheet="return-player" data-id="' + returnerId + '">' +
+        '<div class="field">' +
+          '<label>Pay back</label>' +
+          '<div class="picker">' +
+            rows.map(function (row, i) {
+              var sub = row.owed > 0 ? 'owed ' + money(row.owed * S.tokenValue) : 'holding ' + coins(t[row.p.id].held);
+              return '<button type="button" class="opt" data-act="pick-lender" data-id="' + row.p.id + '" aria-pressed="' + (i === 0 ? 'true' : 'false') + '">' +
+                '<div class="avatar">' + esc(initials(row.p.name)) + '</div>' +
+                '<div class="nm">' + esc(row.p.name) + '<div class="sub">' + sub + '</div></div>' +
+              '</button>';
+            }).join('') +
+          '</div>' +
+          '<input type="hidden" name="lender" value="' + rows[0].p.id + '">' +
+        '</div>' +
+        amountField(def, presets()) +
+        '<div class="foot">' +
+          '<button type="button" class="btn ghost" data-act="cancel">Cancel</button>' +
+          '<button type="submit" class="btn primary">Return</button>' +
+        '</div>' +
+      '</form>'
+    );
+  }
+
+  function sheetCount(id) {
+    var t = tally();
+    var already = S.finalCoins[id] !== undefined;
+    var current = already ? S.finalCoins[id] : t[id].held;
+    openSheet(
+      '<h2>Count ' + esc(nameOf(id)) + '’s chips</h2>' +
+      '<p class="lead">Optional — do this only for players you can count right now. ' +
+        'The log currently says ' + coins(t[id].held) + '. If they borrow or lend anything ' +
+        'after this, the count is cleared so it can’t go stale.</p>' +
+      '<form data-sheet="count" data-id="' + id + '">' +
+        '<div class="field">' +
+          '<label for="cnt">Chips in front of them</label>' +
+          '<input class="input" id="cnt" name="count" type="number" inputmode="numeric" min="0" step="1" value="' + current + '">' +
+        '</div>' +
+        '<div class="foot">' +
+          '<button type="button" class="btn ghost" data-act="cancel">Cancel</button>' +
+          (already ? '<button type="button" class="btn danger" data-act="clear-count" data-id="' + id + '">Clear</button>' : '') +
+          '<button type="submit" class="btn primary">Save</button>' +
+        '</div>' +
+      '</form>'
+    );
+  }
+
   function sheetPlayerMenu(id) {
     var t = tally();
     var removable = t[id].bank === 0 && t[id].borrowed === 0 && t[id].lent === 0;
+    var hasCount = S.finalCoins[id] !== undefined;
     openSheet(
       '<h2>' + esc(nameOf(id)) + '</h2>' +
       '<p class="lead">Holding ' + coins(t[id].held) + ' · ' + money(t[id].bank * S.tokenValue) + ' in from the bank</p>' +
       '<div class="picker">' +
         '<button type="button" class="opt" data-act="rename" data-id="' + id + '"><div class="nm">Rename</div></button>' +
+        '<button type="button" class="opt" data-act="count" data-id="' + id + '"><div class="nm">' + (hasCount ? 'Update chip count' : 'Count their chips now') +
+          '<div class="sub">Optional — check one player without counting everyone</div></div></button>' +
         '<button type="button" class="opt" data-act="return-bank" data-id="' + id + '"><div class="nm">Return coins to the bank</div></button>' +
+        '<button type="button" class="opt" data-act="return-player" data-id="' + id + '"><div class="nm">Return coins to a player</div></button>' +
         (removable
           ? '<button type="button" class="opt" data-act="remove-player" data-id="' + id + '"><div class="nm" style="color:var(--neg)">Remove from the game</div></button>'
           : '<button type="button" class="opt" disabled style="opacity:.5"><div class="nm">Remove from the game<div class="sub">Not while they have money in play</div></div></button>') +
@@ -702,6 +804,15 @@
     'player-menu': function (el) { sheetPlayerMenu(el.dataset.id); },
     'rename': function (el) { sheetRename(el.dataset.id); },
     'return-bank': function (el) { sheetReturn(el.dataset.id); },
+    'return-player': function (el) { sheetReturnToPlayer(el.dataset.id); },
+    'count': function (el) { sheetCount(el.dataset.id); },
+    'clear-count': function (el) {
+      delete S.finalCoins[el.dataset.id];
+      save();
+      closeSheet();
+      render();
+      toast('Count cleared.');
+    },
     'add-player-mid': function () { sheetAddPlayerMid(); },
     'settings': function () { sheetSettings(); },
     'history': function () { sheetHistory(); },
@@ -713,6 +824,10 @@
     },
     'close-game': function () {
       var t = tally();
+      // Remember who already has a live mid-game count so the count screen
+      // can tell "already checked" apart from "just defaulted to the log" —
+      // then fill in everyone else from the transaction log as before.
+      S.preCounted = S.players.filter(function (p) { return S.finalCoins[p.id] !== undefined; }).map(function (p) { return p.id; });
       S.players.forEach(function (p) {
         if (S.finalCoins[p.id] === undefined) S.finalCoins[p.id] = t[p.id].held;
       });
@@ -761,6 +876,7 @@
     'new-game-confirm': function () {
       S.events = [];
       S.finalCoins = {};
+      S.preCounted = [];
       S.closedAt = null;
       S.startedAt = Date.now();
       S.status = 'playing';
@@ -901,6 +1017,23 @@
       addEvent({ type: 'loan', fromId: lender, toId: id, coins: amount });
       closeSheet(); render();
       toast(nameOf(id) + ' owes ' + nameOf(lender) + ' ' + money(amount * S.tokenValue) + '.');
+
+    } else if (kind === 'return-player') {
+      var to = form.querySelector('[name="lender"]').value;
+      if (amount < 1) { toast('Enter at least one coin.'); return; }
+      if (to === id) { toast('Pick someone else.'); return; }
+      // Physically the same move as a loan — coins cross the table — just
+      // fromId is the one paying back, so it nets against what they owed.
+      addEvent({ type: 'loan', fromId: id, toId: to, coins: amount });
+      closeSheet(); render();
+      toast(nameOf(id) + ' returned ' + money(amount * S.tokenValue) + ' to ' + nameOf(to) + '.');
+
+    } else if (kind === 'count') {
+      var cntEl = form.querySelector('[name="count"]');
+      var n = Math.max(0, Math.round(num(cntEl.value, 0)));
+      S.finalCoins[id] = n;
+      save(); closeSheet(); render();
+      toast(nameOf(id) + ' counted at ' + coins(n) + '.');
 
     } else if (kind === 'rename') {
       var nm = String(form.querySelector('[name="name"]').value || '').trim();
